@@ -36,6 +36,10 @@ final class ScoreViewModel: ObservableObject {
     @Published var temperament: String = ""
     @Published var personalityScore: String = ""
     @Published var adjustments = Adjustments()
+    /// 评分人（可选，记住上次填的）
+    @Published var rater: String = UserDefaults.standard.string(forKey: "RaterName") ?? "" {
+        didSet { UserDefaults.standard.set(rater, forKey: "RaterName") }
+    }
 
     // 计算结果
     @Published var calculatedScore: Double?
@@ -49,16 +53,60 @@ final class ScoreViewModel: ObservableObject {
         didSet { savePeople() }
     }
 
+    // 量化实验室的历史批次（每次修改自动保存）
+    @Published var batches: [LabBatch] = [] {
+        didSet { saveBatches() }
+    }
+
+    // 锚点校准：锚点人物和开关（自动保存）
+    @Published var anchorIDs: [UUID] = [] {
+        didSet { saveAnchors() }
+    }
+    @Published var useCalibration: Bool = UserDefaults.standard.bool(forKey: "UseCalibration") {
+        didSet { UserDefaults.standard.set(useCalibration, forKey: "UseCalibration") }
+    }
+
+    private let anchorKey = "AnchorIDs"
+    private let batchKey = "LabBatches"
     private let storeKey = "PersonList"
     private let legacyKey = "ScoreList"
 
     init() {
         loadPeople()
+        loadBatches()
+        loadAnchors()
     }
 
-    /// 按平均分从高到低
+    /// 每天的校准量（没设锚点或数据不足时为空）
+    var calibrationOffsets: [CalibrationOffset] {
+        Calibration.offsets(people: people, anchors: Set(anchorIDs))
+    }
+
+    /// 实际用于排名的数据：开了校准就用校准后的分，否则就是原始记录
+    var effectivePeople: [Person] {
+        useCalibration ? Calibration.apply(people: people, offsets: calibrationOffsets) : people
+    }
+
+    func effective(_ person: Person) -> Person {
+        effectivePeople.first { $0.id == person.id } ?? person
+    }
+
+    /// 全体评分的平均分（收缩平均的先验）；还没有记录时取 5
+    var priorMean: Double {
+        let all = effectivePeople.flatMap(\.entries).map(\.score)
+        return all.isEmpty ? 5 : all.reduce(0, +) / Double(all.count)
+    }
+
+    func rankScore(of person: Person) -> Double {
+        effective(person).rankScore(prior: priorMean)
+    }
+
+    /// 按榜单分（收缩平均）从高到低
     var rankedPeople: [Person] {
-        people.sorted { $0.averageScore > $1.averageScore }
+        let all = effectivePeople
+        let scores = all.flatMap(\.entries).map(\.score)
+        let prior = scores.isEmpty ? 5 : scores.reduce(0, +) / Double(scores.count)
+        return all.sorted { $0.rankScore(prior: prior) > $1.rankScore(prior: prior) }
     }
 
     // MARK: 计算
@@ -130,7 +178,9 @@ final class ScoreViewModel: ObservableObject {
         let cleanName = trimmedName()
         guard !cleanName.isEmpty else { return }
 
-        let entry = ScoreEntry(id: UUID(), date: Date(), score: score, dims: dims, note: adjustments.summary)
+        let cleanRater = rater.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = ScoreEntry(id: UUID(), date: Date(), score: score, dims: dims, note: adjustments.summary,
+                               rater: cleanRater.isEmpty ? nil : cleanRater)
 
         if let index = people.firstIndex(where: { $0.name.caseInsensitiveCompare(cleanName) == .orderedSame }) {
             people[index].entries.append(entry)
@@ -138,6 +188,22 @@ final class ScoreViewModel: ObservableObject {
             people.append(Person(id: UUID(), name: cleanName, entries: [entry]))
         }
         justAdded = true
+    }
+
+    // MARK: 量化实验室
+
+    /// 有各维度评分的人才能参加排名
+    var labCandidates: [Person] {
+        rankedPeople.filter { $0.averageDims != nil }
+    }
+
+    /// people 按心里的排名从前到后传入
+    func makeBatch(from ranked: [Person]) -> LabBatch {
+        let items = ranked.compactMap { p -> LabItem? in
+            guard let dims = p.averageDims else { return nil }
+            return LabItem(personID: p.id, name: p.name, score: p.averageScore, dims: dims)
+        }
+        return LabBatch(id: UUID(), date: Date(), items: items)
     }
 
     func removePeople(ids: [UUID]) {
@@ -166,6 +232,32 @@ final class ScoreViewModel: ObservableObject {
     private func savePeople() {
         if let data = try? JSONEncoder().encode(people) {
             UserDefaults.standard.set(data, forKey: storeKey)
+        }
+    }
+
+    private func saveAnchors() {
+        if let data = try? JSONEncoder().encode(anchorIDs) {
+            UserDefaults.standard.set(data, forKey: anchorKey)
+        }
+    }
+
+    private func loadAnchors() {
+        if let data = UserDefaults.standard.data(forKey: anchorKey),
+           let decoded = try? JSONDecoder().decode([UUID].self, from: data) {
+            anchorIDs = decoded
+        }
+    }
+
+    private func saveBatches() {
+        if let data = try? JSONEncoder().encode(batches) {
+            UserDefaults.standard.set(data, forKey: batchKey)
+        }
+    }
+
+    private func loadBatches() {
+        if let data = UserDefaults.standard.data(forKey: batchKey),
+           let decoded = try? JSONDecoder().decode([LabBatch].self, from: data) {
+            batches = decoded
         }
     }
 

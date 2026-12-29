@@ -151,6 +151,13 @@ struct Adjustments: Codable, Equatable {
 // MARK: - 评分引擎
 
 enum ScoreEngine {
+    /// 各维度权重（颜值、身材、穿搭、气质、性格，和为 1）。
+    /// 颜值 + 身材 = 0.6；颜值低于 3 分时颜值 0.27 / 身材 0.33，否则各 0.30
+    static func weights(beauty rawBeauty: Double) -> [Double] {
+        let beautyWeight = min(max(rawBeauty / 10, 0), 1) < 0.3 ? 0.27 : 0.30
+        return [beautyWeight, 0.6 - beautyWeight, 0.15, 0.10, 0.15]
+    }
+
     /// raw 按 Dimension 顺序：颜值、身材、穿搭、气质、性格，每项 0...10
     static func score(raw: [Double], adjustments: Adjustments) -> Double {
         guard raw.count == Dimension.allCases.count else { return 0 }
@@ -158,18 +165,10 @@ enum ScoreEngine {
         // 归一化：线性 x / 10，输入 0...10 → 输出 0...1（5 分 = 0.5）
         func f(_ x: Double) -> Double { min(max(x / 10, 0), 1) }
 
-        let r = f(raw[Dimension.base.rawValue])
-        let b = f(raw[Dimension.body.rawValue])
-        let c = f(raw[Dimension.dressing.rawValue])
-        let l = f(raw[Dimension.temperament.rawValue])
-        let p = f(raw[Dimension.personality.rawValue])
-
-        // 权重：颜值 + 身材 = 0.6；基础颜值低（< 0.3）时颜值 0.27 / 身材 0.33，否则各 0.30
-        let beautyWeight = r < 0.3 ? 0.27 : 0.30
-        let bodyWeight = 0.6 - beautyWeight
+        let w = weights(beauty: raw[Dimension.base.rawValue])
 
         // 综合基础分（0...10）：颜值/身材 0.6，穿搭 0.15，气质 0.10，性格 0.15
-        var base = (beautyWeight * r + bodyWeight * b + 0.15 * c + 0.10 * l + 0.15 * p) * 10
+        var base = zip(w, raw).map { $0 * f($1) }.reduce(0, +) * 10
 
         // 财富补正：综合基础分低于 wealthBase 的，按 wealthBase 算；不低于的不受影响
         if adjustments.wealth { base = max(base, wealthBase) }
@@ -275,6 +274,8 @@ struct ScoreEntry: Identifiable, Codable {
     let dims: [Double]?
     /// 当时启用的补正摘要
     let note: String
+    /// 评分人（旧记录和没填的为 nil）
+    var rater: String?
 }
 
 /// 一个人，可以有多次评分
@@ -286,6 +287,33 @@ struct Person: Identifiable, Codable {
     var averageScore: Double {
         guard !entries.isEmpty else { return 0 }
         return entries.map(\.score).reduce(0, +) / Double(entries.count)
+    }
+
+    /// 榜单收缩强度：相当于给每个人先加上 k 次"全体平均分"的虚拟评分
+    static let priorStrength = 2.0
+
+    /// 榜单分（收缩平均）= (n·个人均分 + k·全体均分) / (n + k)。
+    /// 评分次数越少越靠近全体均分，避免只被评一次的高分压过多次评分的人。
+    func rankScore(prior: Double) -> Double {
+        guard !entries.isEmpty else { return prior }
+        let n = Double(entries.count)
+        return (n * averageScore + Self.priorStrength * prior) / (n + Self.priorStrength)
+    }
+
+    /// 各评分人给这个人的平均分（只统计填了评分人的记录）
+    var raterMeans: [(name: String, mean: Double, count: Int)] {
+        var dict: [String: [Double]] = [:]
+        for e in entries {
+            if let r = e.rater { dict[r, default: []].append(e.score) }
+        }
+        return dict
+            .map { (name: $0.key, mean: $0.value.reduce(0, +) / Double($0.value.count), count: $0.value.count) }
+            .sorted { $0.name < $1.name }
+    }
+
+    /// 评分波动（样本标准差），至少 3 次评分才有
+    var scoreStdDev: Double? {
+        entries.count >= 3 ? Stats.stdDev(entries.map(\.score)) : nil
     }
 
     /// 各维度平均分（用于雷达图）；没有任何带维度的记录时为 nil

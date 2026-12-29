@@ -196,15 +196,29 @@ a = 0.5 / (q − 1)          ≈ 1.3989
 ### 6. 排行榜与平均
 
 - 同一个名字（忽略大小写和首尾空格）可以多次评分，每次保存一条记录（得分、各项分、当时启用的补正）。
-- 排行榜按所有记录得分的**平均值**排名；个人详情页显示平均雷达图（各项评分的平均）和历史记录，可单条删除。
+- 排行榜按**榜单分**（收缩平均）排名：榜单分 = (n × 个人平均 + k × 全体平均) / (n + k)，n 为该人的评分次数，k = 2（`Person.priorStrength`）。评分次数少的人会向全体平均靠拢，避免只被评一次的高分压过多次评分的人；次数越多越接近本人平均。
+- 个人详情页显示榜单分、平均分、评分波动（评分次数 ≥ 3 时显示样本标准差）、各维度贡献（维度均分 × 权重）、平均雷达图和历史记录，历史记录可单条删除。
 - 旧版本的数据会自动迁移；旧版本没有各项评分的记录不参与雷达图，但总分仍计入平均。
 
 **导出长图分享**
 
 1. 打开排行榜，点右上角的导出按钮，App 会把整个排行榜渲染成一张竖长图并弹出预览。
-2. 长图内容：标题「BTrank 排行榜」、日期和上榜人数，然后按排名从高到低列出每个人：名次（前三名分别用金、银、铜色）、姓名、评分次数、平均雷达图缩略图（没有各项评分数据的旧记录不显示）、平均分（保留两位小数）。
+2. 长图内容：标题「BTrank 排行榜」、日期和上榜人数，然后按排名从高到低列出每个人：名次（前三名分别用金、银、铜色）、姓名、评分次数、平均雷达图缩略图（没有各项评分数据的旧记录不显示）、榜单分（保留两位小数）。
 3. 长图固定宽度，高度随人数自动增长，一律使用浅色背景，不受系统深色模式影响；按 3 倍分辨率渲染，发出去也清晰。
 4. 预览页右上角点「分享」，调出系统分享面板，可以发给微信等 App，也可以直接保存图片。
+
+**量化实验室**（主页左上角）
+
+凭感觉给一批人排名，再用统计方法检验公式和你的直觉是否一致。分数仍然是主观偏好，这里检验的是「你的打分和你自己的判断一致吗」。
+
+1. 新建排名：从榜单里挑至少 6 个人（建议 8–10 个，只有带各项评分的人才能选），拖动排成你心里的名次（第 1 = 最好），保存。每次保存都会存下当时每个人的总分和各维度均分，之后榜单怎么变都不影响这条记录。
+2. 公式总分 × 心里的排名：Spearman 秩相关 ρ，先把数值换成名次（并列取平均名次），再算 Pearson 相关。1 = 完全一致，0 = 没关系，负数 = 相反。
+3. 各维度 × 心里的排名：同样的 ρ，逐项算（Rank IC）。旁边列出公式里该维度的权重：相关高、权重低，说明你其实更看重它。
+4. 样本量：|ρ| 要超过 5% 显著性临界值才能和巧合区分开（n = 6：0.886，7：0.786，8：0.738，9：0.683，10：0.648，更多人用近似值）。没超过只显示「还不能下结论」，n < 6 只显示「仅供参考」。
+5. 进步记录：每次的「公式与直觉一致度」画成折线，看变化趋势。
+6. 分享长图：详情页右上角，可导出这次的结果（含进步折线和心里的排名）；默认隐藏姓名（用「人物 1、2…」代替），预览页可关闭。
+7. 评分人：输入页可选填「评分人」，不同的人给同一批人打分后，实验室页显示每两位评分人对共同评过的人的平均分做 Spearman 的一致度；个人详情页显示各评分人给分。旧记录没有评分人，不参与。
+8. 锚点校准（实验室页的「锚点校准」）：选 2–4 个人当锚点，最好一个偏低一个偏高，且是你心里分数不会变的人。每次评分时也给锚点打一次分，App 用「这天给锚点的分 − 平时给他们的平均分」算出每个锚点的偏差，取中位数（两个锚点时等于平均）作为当天（同一个评分人）的校准量；同一天各锚点偏差的最大值与最小值相差超过 1 分时标「锚点不一致」，说明那天的校准不太可靠（常见于当天整体打分向中间收缩，这是尺度变化，只平移校不了）。校准量加到当天所有评分上（单日最多 ±1.5，结果夹在 0–10）。只校准整体偏高 / 偏低，不拉伸尺度。锚点至少要在两个不同的日子被评分才起作用。校准是一个开关，默认关闭，打开后榜单分和量化实验室都用校准后的分。
 
 ### 7. 参数速查（`BTrank/Models.swift`）
 
@@ -231,7 +245,12 @@ BTrank/
 ├── ContentView.swift       界面：输入页、补正、排行榜、个人详情、导出图片
 ├── Models.swift            数据模型 + 评分引擎（全部公式在这里）
 ├── ScoreViewModel.swift    状态、计算、排行榜、持久化
-└── RadarChartView.swift    雷达图
+├── RadarChartView.swift    雷达图
+├── Stats.swift             统计工具（Spearman、标准差、显著性临界值）
+├── QuantLab.swift          量化实验室的数据与计算（批次、Rank IC、评分人一致度）
+├── Calibration.swift       锚点校准的计算
+├── AnchorSettingsView.swift 锚点设置界面
+└── QuantLabView.swift      量化实验室界面与分享长图
 ```
 
 无第三方依赖，只需要 Xcode。安装到 iPhone 的完整步骤见下一节。
@@ -475,15 +494,29 @@ final = clamp( bonus-adjusted score × deduction multiplier, 0, 10 )
 ### 6. Leaderboard and averaging
 
 - The same name (case-insensitive, trimmed) can be rated many times; each rating stores a record (score, per-dimension ratings, adjustments used).
-- The leaderboard ranks by the **average** of all scores; the person detail page shows an average radar chart (average of each dimension) and the history, with per-record deletion.
+- The leaderboard ranks by a **leaderboard score** (shrunk average) = (n × personal average + k × global average) / (n + k), where n is the number of ratings and k = 2 (`Person.priorStrength`). People with few ratings are pulled toward the global average, so a single high rating cannot outrank someone rated many times; more ratings means closer to the person's own average.
+- The person detail page shows the leaderboard score, the average, score volatility (sample standard deviation, shown with 3+ ratings), per-dimension contributions (dimension average × weight), the average radar chart and the history, with per-record deletion.
 - Data from older versions is migrated automatically; records from older versions that lack per-dimension ratings are excluded from the radar chart but still count toward the average score.
 
 **Export as a long image and share**
 
 1. Open the leaderboard and tap the export button in the top-right corner. The app renders the whole leaderboard into one tall image and shows a preview.
-2. The image contains the title "BTrank 排行榜", the date and number of people, then each person from highest to lowest: rank (gold, silver and bronze for the top three), name, number of ratings, a small average radar chart (omitted for older records without per-dimension ratings), and the average score (two decimals).
+2. The image contains the title "BTrank 排行榜", the date and number of people, then each person from highest to lowest: rank (gold, silver and bronze for the top three), name, number of ratings, a small average radar chart (omitted for older records without per-dimension ratings), and the leaderboard score (two decimals).
 3. The image has a fixed width and its height grows with the number of people. It always uses a light background regardless of the system dark mode, and is rendered at 3x resolution so it stays sharp when sent.
 4. Tap "Share" in the top-right of the preview to open the system share sheet, where you can send it to WeChat and other apps, or save the image.
+
+**Quant Lab** (top-left of the home screen)
+
+Rank a batch of people by gut feeling, then check with statistics whether the formula agrees with your intuition. Scores remain subjective preferences; this checks whether your scoring is consistent with your own judgement.
+
+1. New ranking: pick at least 6 people from the leaderboard (8–10 recommended; only people with per-dimension ratings can be picked), drag them into your own order (1 = best) and save. Each save keeps a snapshot of every person's total and dimension averages, so later leaderboard changes do not affect the record.
+2. Formula score × my ranking: Spearman rank correlation ρ (values converted to ranks, ties get average ranks, then Pearson). 1 = identical, 0 = unrelated, negative = opposite.
+3. Each dimension × my ranking: the same ρ per dimension (Rank IC), shown next to that dimension's weight in the formula. High correlation with low weight means you actually care about it more than the formula does.
+4. Sample size: |ρ| must exceed the 5% critical value to be told apart from coincidence (n = 6: 0.886, 7: 0.786, 8: 0.738, 9: 0.683, 10: 0.648; approximated for larger n). Otherwise it only says "can't conclude yet"; with n < 6 it says "for reference only".
+5. Progress: the formula-vs-intuition agreement of each batch is plotted as a line.
+6. Share as a long image: top-right of the detail page exports the result (with the progress line and your ranking). Names are hidden by default ("Person 1, 2…"); toggle it off in the preview.
+7. Raters: the input page has an optional "rater" field. With several raters scoring the same people, the lab page shows the Spearman agreement between each pair of raters on the people both rated (using per-person average scores); the person detail page shows each rater's scores. Older records have no rater and are excluded.
+8. Anchor calibration ("Anchor calibration" on the lab page): pick 2–4 people as anchors, ideally one low and one high, whose score in your mind does not change. Rate the anchors again whenever you rate. For each day (and rater), each anchor's deviation is "average score you usually give it − what you gave it that day"; the median over anchors (the mean with two anchors) is that day's offset. If the largest and smallest anchor deviations of a day differ by more than 1 point, the day is flagged "anchors inconsistent" (typically when your scoring shrinks toward the middle that day, a scale change a shift cannot fix). The offset is added to every rating from that day (at most ±1.5 per day, result clamped to 0–10). It only corrects a general shift up or down, not the scale. Each anchor must be rated on at least two different days to count. Calibration is a switch, off by default; when on, the leaderboard score and the Quant Lab use calibrated scores.
 
 ### 7. Parameter reference (`BTrank/Models.swift`)
 
@@ -510,7 +543,12 @@ BTrank/
 ├── ContentView.swift       UI: input, adjustments, leaderboard, person detail, image export
 ├── Models.swift            Data models + scoring engine (all formulas live here)
 ├── ScoreViewModel.swift    State, calculation, leaderboard, persistence
-└── RadarChartView.swift    Radar chart
+├── RadarChartView.swift    Radar chart
+├── Stats.swift             Statistics helpers (Spearman, std dev, critical values)
+├── QuantLab.swift          Quant Lab data and maths (batches, Rank IC, rater agreement)
+├── Calibration.swift       Anchor calibration maths
+├── AnchorSettingsView.swift Anchor settings UI
+└── QuantLabView.swift      Quant Lab UI and share image
 ```
 
 No third-party dependencies — all you need is Xcode. Full steps for installing on an iPhone are in the next section.

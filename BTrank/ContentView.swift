@@ -16,6 +16,11 @@ struct ContentView: View {
             CalculationView(viewModel: viewModel)
                 .navigationTitle("计算评分")
                 .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink("量化实验室") {
+                            QuantLabView(viewModel: viewModel)
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("排行榜") {
                             UIApplication.shared.endEditing()
@@ -43,6 +48,12 @@ struct CalculationView: View {
                     Text("姓名")
                     Spacer()
                     TextField("", text: $viewModel.name)
+                        .multilineTextAlignment(.trailing)
+                }
+                HStack {
+                    Text("评分人（可选）")
+                    Spacer()
+                    TextField("", text: $viewModel.rater)
                         .multilineTextAlignment(.trailing)
                 }
                 ScoreField(title: "\(Dimension.base.fullTitle) (0-10)", text: $viewModel.baseScore,
@@ -263,8 +274,8 @@ struct RankingView: View {
                             Text("\(index + 1). \(person.name)")
                             Spacer()
                             VStack(alignment: .trailing) {
-                                Text(String(format: "%.3f", person.averageScore))
-                                Text("\(person.entries.count) 次评分")
+                                Text(String(format: "%.3f", viewModel.rankScore(of: person)))
+                                Text(String(format: "均分 %.2f · %d 次评分", person.averageScore, person.entries.count))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -303,7 +314,7 @@ struct RankingView: View {
 
     @MainActor
     private func exportImage() {
-        let card = RankingExportCard(people: viewModel.rankedPeople, date: Date())
+        let card = RankingExportCard(people: viewModel.rankedPeople, prior: viewModel.priorMean, date: Date())
             .environment(\.colorScheme, .light)
         let renderer = ImageRenderer(content: card)
         renderer.scale = 3
@@ -322,9 +333,26 @@ struct PersonDetailView: View {
     var body: some View {
         if let person = viewModel.people.first(where: { $0.id == personID }) {
             List {
-                Section("平均得分") {
-                    Text(String(format: "%.3f（共 %d 次）", person.averageScore, person.entries.count))
+                Section("得分") {
+                    Text(String(format: "榜单分 %.3f", viewModel.rankScore(of: person)))
                         .font(.headline)
+                    Text(String(format: "平均 %.3f（共 %d 次）", person.averageScore, person.entries.count))
+                        .font(.subheadline)
+                    if viewModel.useCalibration {
+                        Text(String(format: "校准后平均 %.3f", viewModel.effective(person).averageScore))
+                            .font(.subheadline)
+                    }
+                    Text("榜单分 = 评分次数少时向全体平均靠拢，次数越多越接近本人平均")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let sd = person.scoreStdDev {
+                        Text(String(format: "评分波动 ±%.2f（%@）", sd, sd < 0.5 ? "很稳定" : (sd < 1.2 ? "比较稳定" : "波动较大")))
+                            .font(.subheadline)
+                    } else {
+                        Text("评分波动：至少评 3 次才显示")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     if let dims = person.averageDims {
                         RadarChartView(values: dims)
                             .frame(maxWidth: .infinity)
@@ -335,12 +363,41 @@ struct PersonDetailView: View {
                     }
                 }
 
+                if let dims = person.averageDims {
+                    let w = ScoreEngine.weights(beauty: dims[Dimension.base.rawValue])
+                    Section("各维度贡献（占综合基础分）") {
+                        ForEach(Dimension.allCases, id: \.rawValue) { d in
+                            let i = d.rawValue
+                            HStack {
+                                Text(d.title)
+                                Spacer()
+                                Text(String(format: "%.1f × %.0f%% = %.2f", dims[i], w[i] * 100, dims[i] * w[i]))
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                if !person.raterMeans.isEmpty {
+                    Section("各评分人给分") {
+                        ForEach(person.raterMeans, id: \.name) { m in
+                            HStack {
+                                Text(m.name)
+                                Spacer()
+                                Text(String(format: "%.3f（%d 次）", m.mean, m.count))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
                 Section("评分记录") {
                     ForEach(person.entries.sorted { $0.date > $1.date }) { entry in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.date.formatted(date: .abbreviated, time: .shortened))
-                                Text(entry.note)
+                                Text((entry.rater.map { "\($0) · " } ?? "") + entry.note)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -367,6 +424,7 @@ struct PersonDetailView: View {
 /// 渲染成图片的排行榜卡片（固定宽度，高度随人数增长）
 struct RankingExportCard: View {
     let people: [Person]
+    let prior: Double
     let date: Date
 
     var body: some View {
@@ -402,7 +460,7 @@ struct RankingExportCard: View {
                             .frame(width: 64, height: 64)
                     }
 
-                    Text(String(format: "%.2f", person.averageScore))
+                    Text(String(format: "%.2f", person.rankScore(prior: prior)))
                         .font(.title3.bold().monospacedDigit())
                         .frame(width: 58, alignment: .trailing)
                 }
