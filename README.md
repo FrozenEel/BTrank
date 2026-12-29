@@ -13,9 +13,12 @@ BTrank 是一个用 SwiftUI 写的 iOS 小应用（iOS 18.4+）：输入一个�
 主要功能：
 
 - 五项评分（颜值、身材、穿搭、气质、性格，各 0–10）+ 补正选项，计算最终得分
-- 同一个人可以多次评分，排行榜按**平均分**排名
+- 同一个人可以多次评分，排行榜按**榜单分**（收缩平均，评分次数少的人向全体平均靠拢）排名
 - 雷达图展示各项得分（单次结果、个人平均）
 - 排行榜可一键转为长图，通过系统分享面板发给朋友（微信等）或保存
+- 量化实验室：凭感觉给一批人排名，用 Spearman 秩相关（Rank IC）检验公式与直觉、各维度与直觉是否一致，记录每次的变化并可分享长图
+- 评分人：多个人给同一批人打分，可查看评分人之间的一致度
+- 锚点校准：用几个固定的人修正某一天打分整体偏高 / 偏低（可选，默认关闭）
 - 数据保存在本机（`UserDefaults`），支持左滑删除
 
 > 所有数值与公式都是娱乐性质的设定，下文逐项列出。
@@ -36,6 +39,8 @@ BTrank 是一个用 SwiftUI 写的 iOS 小应用（iOS 18.4+）：输入一个�
 ```
 
 补正的顺序固定为：**综合基础分 → 财富 → 舍得 → 学历/事业/上镜度 → 化妆/滤镜 → 封顶 0~10**。
+
+单次得分算出来之后，排行榜还有两层处理（见第 6 节）：**可选的锚点校准**（修正某一天整体偏高 / 偏低）→ **收缩平均成榜单分**（评分次数少的人向全体平均靠拢）。这两层不改变上面的公式。
 
 ### 1. 输入参数
 
@@ -209,18 +214,31 @@ a = 0.5 / (q − 1)          ≈ 1.3989
 
 **量化实验室**（主页左上角）
 
-凭感觉给一批人排名，再用统计方法检验公式和你的直觉是否一致。分数仍然是主观偏好，这里检验的是「你的打分和你自己的判断一致吗」。
+凭感觉给一批人排名，再用统计方法检验公式和你的直觉是否一致。分数仍然是主观偏好，这里检验的是「你的打分和你自己的判断是否一致」，不是对人的客观评价。
 
-1. 新建排名：从榜单里挑至少 6 个人（建议 8–10 个，只有带各项评分的人才能选），拖动排成你心里的名次（第 1 = 最好），保存。每次保存都会存下当时每个人的总分和各维度均分，之后榜单怎么变都不影响这条记录。
+1. 新建排名：从榜单里挑至少 6 个人（建议 8–10 个；只有带各项评分的人才能选），按住右侧三条线上下拖动排成你心里的名次（第 1 = 最好），点红色减号可移除，然后保存。每次保存都会存下当时每个人的总分和各维度均分（快照），之后榜单怎么变都不影响这条记录。
 2. 公式总分 × 心里的排名：Spearman 秩相关 ρ，先把数值换成名次（并列取平均名次），再算 Pearson 相关。1 = 完全一致，0 = 没关系，负数 = 相反。
-3. 各维度 × 心里的排名：同样的 ρ，逐项算（Rank IC）。旁边列出公式里该维度的权重：相关高、权重低，说明你其实更看重它。
+3. 各维度 × 心里的排名：同样的 ρ，逐项算（Rank IC）。旁边列出公式里该维度的权重：相关高、权重低，说明你其实更看重它；相关低、权重高，说明公式比你的直觉更看重它。
 4. 样本量：|ρ| 要超过 5% 显著性临界值才能和巧合区分开（n = 6：0.886，7：0.786，8：0.738，9：0.683，10：0.648，更多人用近似值）。没超过只显示「还不能下结论」，n < 6 只显示「仅供参考」。
-5. 进步记录：每次的「公式与直觉一致度」画成折线，看变化趋势。
-6. 分享长图：详情页右上角，可导出这次的结果（含进步折线和心里的排名）；默认隐藏姓名（用「人物 1、2…」代替），预览页可关闭。
-7. 评分人：输入页可选填「评分人」，不同的人给同一批人打分后，实验室页显示每两位评分人对共同评过的人的平均分做 Spearman 的一致度；个人详情页显示各评分人给分。旧记录没有评分人，不参与。
-8. 锚点校准（实验室页的「锚点校准」）：选 2–4 个人当锚点，最好一个偏低一个偏高，且是你心里分数不会变的人。每次评分时也给锚点打一次分，App 用「这天给锚点的分 − 平时给他们的平均分」算出每个锚点的偏差，取中位数（两个锚点时等于平均）作为当天（同一个评分人）的校准量；同一天各锚点偏差的最大值与最小值相差超过 1 分时标「锚点不一致」，说明那天的校准不太可靠（常见于当天整体打分向中间收缩，这是尺度变化，只平移校不了）。校准量加到当天所有评分上（单日最多 ±1.5，结果夹在 0–10）。只校准整体偏高 / 偏低，不拉伸尺度。锚点至少要在两个不同的日子被评分才起作用。校准是一个开关，默认关闭，打开后榜单分和量化实验室都用校准后的分。
+5. 进步记录：每次的「公式与直觉一致度」画成折线，看变化趋势；历史记录可左滑删除。
+6. 分享长图：批次详情页右上角，导出这次的结果（含进步折线和心里的排名）；默认隐藏姓名（用「人物 1、2…」代替），预览页可关闭。
 
-### 7. 参数速查（`BTrank/Models.swift`）
+**评分人一致性**
+
+- 输入页可选填「评分人」（会记住上次填的），旧记录没有评分人。
+- 不同的人给同一批人打分后，实验室页会显示每两位评分人的一致度：对两人都评过的人，用各自的平均分做 Spearman。共同评分少于 6 人时只标「仅供参考」。
+- 个人详情页显示每位评分人给的分和次数。榜单分仍然把所有评分人的记录一起算。
+
+**锚点校准**（实验室页的「锚点校准」）
+
+- 目的：修正「某一天打分整体偏高 / 偏低」。
+- 用法：选 2–4 个人当锚点，最好一个偏低一个偏高，且是你心里分数不会变的人。以后每次评分时也给锚点打一次分；每个锚点至少要在两个不同的日子被评分才起作用。
+- 计算：对每个评分人、每一天，每个锚点的偏差 = 平时给这个锚点的平均分 − 这天给它的分；取各锚点偏差的**中位数**（两个锚点时等于平均）作为当天的校准量，加到当天（同一个评分人）所有评分上。单日最多 ±1.5，结果夹在 0–10。
+- 不一致提示：同一天各锚点偏差的最大值与最小值相差超过 1 分，标「锚点不一致」，说明那天的校准不太可靠（常见于当天整体打分向中间收缩，这是尺度变化，只平移校不了）。
+- 限制：只校准整体偏高 / 偏低，不拉伸尺度；如果你对某个锚点的看法本身变了，校准会把这个变化也当成打分偏移修掉。
+- 开关：默认关闭。打开后榜单分、导出长图和量化实验室新建的排名都用校准后的分；关掉后与原来完全一致。已保存的批次是当时的快照，不会跟着变。
+
+### 7. 参数速查（`Models.swift`，标注的除外）
 
 | 常量 | 值 | 含义 |
 |---|---|---|
@@ -236,21 +254,25 @@ a = 0.5 / (q − 1)          ≈ 1.3989
 | `fullMultiplier` | 1.125 | 不低于分界线时满额补正乘数 |
 | `fullPoints` | 2 | 满额点数（学历或事业 + 不上镜） |
 | `maxDeduction` | 0.0625 | 化妆 / 滤镜「高」档最大扣分 |
+| `Person.priorStrength` | 2 | 榜单分的收缩强度 k（相当于先给每人加 k 次全体平均分） |
+| `Stats.spearmanCritical` | 0.886 … 0.648 | n = 6 … 10 的 5% 显著性临界值，n > 10 用近似 |
+| `Calibration.maxOffset`（`Calibration.swift`） | 1.5 | 锚点校准单日最大调整分数 |
+| `Calibration.inconsistentSpread`（`Calibration.swift`） | 1.0 | 锚点偏差分歧超过它就提示「锚点不一致」 |
 
 ### 8. 项目结构与运行
 
 ```
 BTrank/
-├── BTrankApp.swift         应用入口
-├── ContentView.swift       界面：输入页、补正、排行榜、个人详情、导出图片
-├── Models.swift            数据模型 + 评分引擎（全部公式在这里）
-├── ScoreViewModel.swift    状态、计算、排行榜、持久化
-├── RadarChartView.swift    雷达图
-├── Stats.swift             统计工具（Spearman、标准差、显著性临界值）
-├── QuantLab.swift          量化实验室的数据与计算（批次、Rank IC、评分人一致度）
-├── Calibration.swift       锚点校准的计算
-├── AnchorSettingsView.swift 锚点设置界面
-└── QuantLabView.swift      量化实验室界面与分享长图
+├── BTrankApp.swift          应用入口
+├── ContentView.swift        界面：输入页、补正、排行榜、个人详情、导出图片
+├── Models.swift             数据模型 + 评分引擎（全部公式在这里）
+├── ScoreViewModel.swift     状态、计算、排行榜、持久化
+├── RadarChartView.swift     雷达图
+├── Stats.swift              统计工具（Spearman、标准差、显著性临界值）
+├── QuantLab.swift           量化实验室的数据与计算（批次、Rank IC、评分人一致度）
+├── QuantLabView.swift       量化实验室界面（新建排名、历史、进步折线、分享长图）
+├── Calibration.swift        锚点校准的计算
+└── AnchorSettingsView.swift 锚点设置界面
 ```
 
 无第三方依赖，只需要 Xcode。安装到 iPhone 的完整步骤见下一节。
@@ -311,9 +333,12 @@ BTrank is a small SwiftUI iOS app (iOS 18.4+). You enter five ratings for a pers
 Features:
 
 - Five ratings (Looks, Body, Style, Aura, Personality — each 0–10) plus adjustment options produce a final score
-- The same person can be rated multiple times; the leaderboard ranks by the **average**
+- The same person can be rated multiple times; the leaderboard ranks by a **leaderboard score** (shrunk average — people with few ratings are pulled toward the global average)
 - Radar charts show the individual ratings (per result, and per-person average)
 - The leaderboard can be turned into a long image in one tap and shared through the system share sheet (WeChat, etc.) or saved
+- Quant Lab: rank a batch of people by gut feeling and use Spearman rank correlation (Rank IC) to check whether the formula and each dimension agree with your intuition; progress is recorded and can be shared as a long image
+- Raters: several people can score the same people, and agreement between raters is shown
+- Anchor calibration: correct a day's overall too-high / too-low scoring with a few fixed reference people (optional, off by default)
 - Data is stored locally (`UserDefaults`); swipe to delete
 
 > All numbers and formulas are entertainment settings, listed in full below.
@@ -334,6 +359,8 @@ Features:
 ```
 
 Order of operations is fixed: **composite base → wealth → generosity → education/career/photogenic → makeup/filter → clamp 0–10**.
+
+After a single score is computed, the leaderboard adds two more layers (see section 6): **optional anchor calibration** (corrects a day's overall shift) → **shrunk average into the leaderboard score** (people with few ratings are pulled toward the global average). Neither changes the formulas above.
 
 ### 1. Inputs
 
@@ -507,18 +534,31 @@ final = clamp( bonus-adjusted score × deduction multiplier, 0, 10 )
 
 **Quant Lab** (top-left of the home screen)
 
-Rank a batch of people by gut feeling, then check with statistics whether the formula agrees with your intuition. Scores remain subjective preferences; this checks whether your scoring is consistent with your own judgement.
+Rank a batch of people by gut feeling, then check with statistics whether the formula agrees with your intuition. Scores remain subjective preferences; this checks whether your scoring is consistent with your own judgement, not an objective evaluation of anyone.
 
-1. New ranking: pick at least 6 people from the leaderboard (8–10 recommended; only people with per-dimension ratings can be picked), drag them into your own order (1 = best) and save. Each save keeps a snapshot of every person's total and dimension averages, so later leaderboard changes do not affect the record.
+1. New ranking: pick at least 6 people from the leaderboard (8–10 recommended; only people with per-dimension ratings can be picked), press and drag the three-line handle on the right to put them in your own order (1 = best), tap the red minus to remove, then save. Each save keeps a snapshot of every person's total and dimension averages, so later leaderboard changes do not affect the record.
 2. Formula score × my ranking: Spearman rank correlation ρ (values converted to ranks, ties get average ranks, then Pearson). 1 = identical, 0 = unrelated, negative = opposite.
-3. Each dimension × my ranking: the same ρ per dimension (Rank IC), shown next to that dimension's weight in the formula. High correlation with low weight means you actually care about it more than the formula does.
+3. Each dimension × my ranking: the same ρ per dimension (Rank IC), shown next to that dimension's weight in the formula. High correlation with low weight means you care about it more than the formula does; low correlation with high weight means the formula cares about it more than your gut.
 4. Sample size: |ρ| must exceed the 5% critical value to be told apart from coincidence (n = 6: 0.886, 7: 0.786, 8: 0.738, 9: 0.683, 10: 0.648; approximated for larger n). Otherwise it only says "can't conclude yet"; with n < 6 it says "for reference only".
-5. Progress: the formula-vs-intuition agreement of each batch is plotted as a line.
-6. Share as a long image: top-right of the detail page exports the result (with the progress line and your ranking). Names are hidden by default ("Person 1, 2…"); toggle it off in the preview.
-7. Raters: the input page has an optional "rater" field. With several raters scoring the same people, the lab page shows the Spearman agreement between each pair of raters on the people both rated (using per-person average scores); the person detail page shows each rater's scores. Older records have no rater and are excluded.
-8. Anchor calibration ("Anchor calibration" on the lab page): pick 2–4 people as anchors, ideally one low and one high, whose score in your mind does not change. Rate the anchors again whenever you rate. For each day (and rater), each anchor's deviation is "average score you usually give it − what you gave it that day"; the median over anchors (the mean with two anchors) is that day's offset. If the largest and smallest anchor deviations of a day differ by more than 1 point, the day is flagged "anchors inconsistent" (typically when your scoring shrinks toward the middle that day, a scale change a shift cannot fix). The offset is added to every rating from that day (at most ±1.5 per day, result clamped to 0–10). It only corrects a general shift up or down, not the scale. Each anchor must be rated on at least two different days to count. Calibration is a switch, off by default; when on, the leaderboard score and the Quant Lab use calibrated scores.
+5. Progress: the formula-vs-intuition agreement of each batch is plotted as a line; swipe a history row to delete it.
+6. Share as a long image: top-right of the batch detail page exports the result (with the progress line and your ranking). Names are hidden by default ("Person 1, 2…"); toggle it off in the preview.
 
-### 7. Parameter reference (`BTrank/Models.swift`)
+**Rater agreement**
+
+- The input page has an optional "rater" field (the last value is remembered). Older records have no rater.
+- When several raters score the same people, the lab page shows the agreement between each pair of raters: Spearman over the people both rated, using each rater's per-person average. With fewer than 6 people in common it is marked "for reference only".
+- The person detail page shows each rater's scores and counts. The leaderboard score still uses all raters' records together.
+
+**Anchor calibration** ("Anchor calibration" on the lab page)
+
+- Purpose: correct "I scored too high / too low overall on that day".
+- Usage: pick 2–4 people as anchors, ideally one low and one high, whose score in your mind does not change. Rate the anchors again whenever you rate; each anchor must be rated on at least two different days to count.
+- Calculation: for each rater and each day, an anchor's deviation = average score you usually give it − what you gave it that day. The **median** over anchors (the mean with two anchors) is that day's offset, added to every rating from that rater on that day. At most ±1.5 per day, result clamped to 0–10.
+- Inconsistency flag: if the largest and smallest anchor deviations of a day differ by more than 1 point, the day is flagged "anchors inconsistent" — that day's calibration is unreliable (typically your scoring shrank toward the middle, a scale change a shift cannot fix).
+- Limits: it only corrects a general shift, not the scale; if your opinion of an anchor itself changes, calibration will wrongly remove that change as a scoring shift.
+- Switch: off by default. When on, the leaderboard score, the exported image and newly created Quant Lab rankings use calibrated scores; when off, everything is exactly as before. Saved batches are snapshots and do not change.
+
+### 7. Parameter reference (`Models.swift` unless noted)
 
 | Constant | Value | Meaning |
 |---|---|---|
@@ -534,21 +574,25 @@ Rank a batch of people by gut feeling, then check with statistics whether the fo
 | `fullMultiplier` | 1.125 | Max multiplier at or above the threshold |
 | `fullPoints` | 2 | Points for full strength (education or career + unphotogenic) |
 | `maxDeduction` | 0.0625 | Max deduction for makeup / filter at High |
+| `Person.priorStrength` | 2 | Shrinkage strength k of the leaderboard score (as if every person had k extra ratings equal to the global average) |
+| `Stats.spearmanCritical` | 0.886 … 0.648 | 5% critical values for n = 6 … 10; approximated for n > 10 |
+| `Calibration.maxOffset` (`Calibration.swift`) | 1.5 | Max daily adjustment from anchor calibration |
+| `Calibration.inconsistentSpread` (`Calibration.swift`) | 1.0 | Anchor-deviation spread above which "anchors inconsistent" is shown |
 
 ### 8. Project layout and running
 
 ```
 BTrank/
-├── BTrankApp.swift         App entry point
-├── ContentView.swift       UI: input, adjustments, leaderboard, person detail, image export
-├── Models.swift            Data models + scoring engine (all formulas live here)
-├── ScoreViewModel.swift    State, calculation, leaderboard, persistence
-├── RadarChartView.swift    Radar chart
-├── Stats.swift             Statistics helpers (Spearman, std dev, critical values)
-├── QuantLab.swift          Quant Lab data and maths (batches, Rank IC, rater agreement)
-├── Calibration.swift       Anchor calibration maths
-├── AnchorSettingsView.swift Anchor settings UI
-└── QuantLabView.swift      Quant Lab UI and share image
+├── BTrankApp.swift          App entry point
+├── ContentView.swift        UI: input, adjustments, leaderboard, person detail, image export
+├── Models.swift             Data models + scoring engine (all formulas live here)
+├── ScoreViewModel.swift     State, calculation, leaderboard, persistence
+├── RadarChartView.swift     Radar chart
+├── Stats.swift              Statistics helpers (Spearman, std dev, critical values)
+├── QuantLab.swift           Quant Lab data and maths (batches, Rank IC, rater agreement)
+├── QuantLabView.swift       Quant Lab UI (new ranking, history, progress line, share image)
+├── Calibration.swift        Anchor calibration maths
+└── AnchorSettingsView.swift Anchor settings UI
 ```
 
 No third-party dependencies — all you need is Xcode. Full steps for installing on an iPhone are in the next section.
